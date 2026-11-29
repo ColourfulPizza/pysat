@@ -46,6 +46,14 @@
     *symmetry breaking*, e.g. to order interchangeable rows of a matrix of
     variables.
 
+    The module also supports bounds on two *counts* over the positions of
+    vectors :math:`a` and :math:`b` of the same length. Their *Hamming
+    distance* is the number of positions :math:`i` where
+    :math:`a_i \\neq b_i`, and their *intersection size* is the number of
+    positions where :math:`a_i = b_i = 1`. For instance, the intersection
+    size of two rows of the adjacency matrix of a graph is the number of
+    common neighbours of the two vertices.
+
     Access to all the encodings can be made through the main class of this
     module, which is :class:`.VecEnc`.
 
@@ -69,19 +77,22 @@ class VecEnc(object):
         over vectors of literals encoded to a CNF formula. The class has two
         *class methods* for creating lexicographic ordering constraints:
         :meth:`lex_leq` for :math:`a \\leq_{lex} b` and :meth:`lex_lt` for
-        :math:`a <_{lex} b`. Given two lists of literals, each of these
-        methods returns an object of class :class:`pysat.formula.CNF`
-        representing the resulting CNF formula.
+        :math:`a <_{lex} b`. Two more, :meth:`hamming_distance` and
+        :meth:`intersection_size`, bound counts over the positions of two
+        vectors. Given two lists of literals, each of these methods returns
+        an object of class :class:`pysat.formula.CNF` representing the
+        resulting CNF formula.
 
         Since the class is abstract, there is no need to create an object of
         it. Instead, the methods should be called directly as class methods,
         e.g. ``VecEnc.lex_leq(a, b)`` or ``VecEnc.lex_lt(a, b)``.
 
-        Both encodings introduce a helper variable for each position of the
-        shorter vector but the last one, which is forced to be true whenever
-        the vectors are equal up to that position, and at most three clauses
-        per position. The helper variables are numbered above ``top_id``, or
-        above the largest variable of the vectors if that one is larger.
+        Both lexicographic encodings introduce a helper variable for each
+        position of the shorter vector but the last one, which is forced to
+        be true whenever the vectors are equal up to that position, and at
+        most three clauses per position. All helper variables are numbered
+        above ``top_id``, or above the largest variable of the vectors if
+        that one is larger.
         Instead of ``top_id``, one may want to use a pool of variable
         identifiers ``vpool``, which is automatically updated during the
         method call and whose occupied ranges are skipped. Note that
@@ -249,10 +260,10 @@ class VecEnc(object):
         """
             A helper function for constraints that bound a count over the
             positions of two vectors of the same length, e.g.
-            :meth:`hamming_distance` and :meth:`overlap`. It checks that a
-            bound is given, checks the vectors and their lengths, and then
-            sets up the pool. A given pool is left unchanged if a check
-            fails.
+            :meth:`hamming_distance` and :meth:`intersection_size`. It
+            checks that a bound is given, checks the vectors, their lengths
+            and the bounds, and then sets up the pool. A given pool is left
+            unchanged if a check fails.
 
             :param a: the left-hand side vector of literals.
             :param b: the right-hand side vector of literals.
@@ -269,7 +280,8 @@ class VecEnc(object):
             :type vpool: :class:`.IDPool`
 
             :raises ValueError: if a vector contains something other than a
-                non-zero integer, or if the vectors have different lengths.
+                non-zero integer, if the vectors have different lengths, or
+                if the bounds are out of range or inverted.
 
             :rtype: tuple(list(int), list(int), :class:`.IDPool`)
         """
@@ -283,7 +295,8 @@ class VecEnc(object):
             message = 'Vectors must have the same length: {0} and {1}'
             raise ValueError(message.format(len(a), len(b)))
 
-        # bounds that can never hold are an error, as in CardEnc
+        # as in CardEnc, bounds out of range are an error, and so are
+        # inverted ones
         if lower is not None and lower > len(a):
             message = 'Lower bound {0} is larger than the vector length {1}'
             raise ValueError(message.format(lower, len(a)))
@@ -302,6 +315,37 @@ class VecEnc(object):
     @classmethod
     def _bound_count(cls, x, if_clauses, only_if_clauses, lower, upper,
                      vpool):
+        """
+            A helper function for :meth:`hamming_distance` and
+            :meth:`intersection_size`, which bounds the number of true
+            helper variables ``x``. Each ``x[i]`` stands for "position ``i``
+            counts": ``if_clauses`` force it to be true if the position
+            counts, and ``only_if_clauses`` allow it to be true only if the
+            position counts. An upper bound needs only the former, because
+            a true ``x[i]`` at a position that doesn't count only makes the
+            bound harder to meet. Likewise, a lower bound needs only the
+            latter. Each bound thus adds just the clauses it needs, and a
+            bound that always holds adds none.
+
+            :param x: the helper variables, one for each position.
+            :param if_clauses: the clauses forcing ``x[i]`` to be true if
+                position ``i`` counts.
+            :param only_if_clauses: the clauses allowing ``x[i]`` to be true
+                only if position ``i`` counts.
+            :param lower: the lower bound on the count, or ``None``.
+            :param upper: the upper bound on the count, or ``None``.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type x: list(int)
+            :type if_clauses: list(list(int))
+            :type only_if_clauses: list(list(int))
+            :type lower: integer or None
+            :type upper: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :rtype: :class:`pysat.formula.CNF`
+        """
+
         clauses = []
 
         # the count is between 0 and len(x), so a lower bound of at most 0
@@ -416,6 +460,61 @@ class VecEnc(object):
     @classmethod
     def hamming_distance(cls, a, b, lower=None, upper=None, top_id=None,
                          vpool=None):
+        """
+            This method can be used for creating a CNF encoding of bounds on
+            the *Hamming distance* between two vectors of literals :math:`a`
+            and :math:`b` of the same length, i.e. on the number of
+            positions :math:`i` where :math:`a_i \\neq b_i`. Both bounds are
+            inclusive: the distance must be at least ``lower`` and at most
+            ``upper``, so equal bounds ask for exactly that distance. Either
+            bound can be left out, but not both.
+
+            The encoding introduces a helper variable for each position,
+            which is linked to whether the vectors differ there, and bounds
+            the number of true helper variables with
+            :class:`pysat.card.CardEnc`. A bound that always holds, i.e.
+            ``lower <= 0`` or ``upper >= len(a)``, adds no clauses. The
+            helper variables of the encoding are numbered as described in
+            :class:`VecEnc`.
+
+            :param a: the left-hand side vector of literals.
+            :param b: the right-hand side vector of literals.
+            :param lower: the smallest allowed distance, or ``None``.
+            :param upper: the largest allowed distance, or ``None``.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type a: iterable(int)
+            :type b: iterable(int)
+            :type lower: integer or None
+            :type upper: integer or None
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if a vector contains something other than a
+                non-zero integer, if the vectors have different lengths, or
+                if the bounds are out of range or inverted, i.e. ``lower``
+                is larger than ``len(a)`` or than ``upper``, or ``upper`` is
+                negative.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.solvers import Solver
+                >>> from pysat.vector import VecEnc
+                >>> cnf = VecEnc.hamming_distance([1, 2], [3, 4], upper=1)
+                >>> with Solver(bootstrap_with=cnf) as solver:
+                ...     # (1, 1) and (0, 0) differ in two positions
+                ...     print(solver.solve(assumptions=[1, 2, -3, -4]))
+                ...     # (1, 1) and (1, 0) differ in one position
+                ...     print(solver.solve(assumptions=[1, 2, 3, -4]))
+                False
+                True
+        """
+
         a, b, vpool = cls._setup_bounded_pair(
             a, b, lower, upper, top_id, vpool)
 
@@ -434,6 +533,63 @@ class VecEnc(object):
     @classmethod
     def intersection_size(cls, a, b, lower=None, upper=None, top_id=None,
                           vpool=None):
+        """
+            This method can be used for creating a CNF encoding of bounds on
+            the *intersection size* of two vectors of literals :math:`a` and
+            :math:`b` of the same length, i.e. on the number of positions
+            :math:`i` where :math:`a_i = b_i = 1`. For instance, if the
+            vectors are the rows of two vertices in the adjacency matrix of
+            a graph, this is the number of their common neighbours. Both
+            bounds are inclusive: the size must be at least ``lower`` and at
+            most ``upper``, so equal bounds ask for exactly that size.
+            Either bound can be left out, but not both.
+
+            The encoding introduces a helper variable for each position,
+            which is linked to whether both vectors are true there, and
+            bounds the number of true helper variables with
+            :class:`pysat.card.CardEnc`. A bound that always holds, i.e.
+            ``lower <= 0`` or ``upper >= len(a)``, adds no clauses. The
+            helper variables of the encoding are numbered as described in
+            :class:`VecEnc`.
+
+            :param a: the left-hand side vector of literals.
+            :param b: the right-hand side vector of literals.
+            :param lower: the smallest allowed size, or ``None``.
+            :param upper: the largest allowed size, or ``None``.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type a: iterable(int)
+            :type b: iterable(int)
+            :type lower: integer or None
+            :type upper: integer or None
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if a vector contains something other than a
+                non-zero integer, if the vectors have different lengths, or
+                if the bounds are out of range or inverted, i.e. ``lower``
+                is larger than ``len(a)`` or than ``upper``, or ``upper`` is
+                negative.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.solvers import Solver
+                >>> from pysat.vector import VecEnc
+                >>> cnf = VecEnc.intersection_size([1, 2], [3, 4], lower=1)
+                >>> with Solver(bootstrap_with=cnf) as solver:
+                ...     # (1, 0) and (0, 1) are both true in no position
+                ...     print(solver.solve(assumptions=[1, -2, -3, 4]))
+                ...     # (1, 1) and (1, 0) are both true in one position
+                ...     print(solver.solve(assumptions=[1, 2, 3, -4]))
+                False
+                True
+        """
+
         a, b, vpool = cls._setup_bounded_pair(
             a, b, lower, upper, top_id, vpool)
 
