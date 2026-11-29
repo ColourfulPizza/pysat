@@ -283,9 +283,41 @@ class VecEnc(object):
             message = 'Vectors must have the same length: {0} and {1}'
             raise ValueError(message.format(len(a), len(b)))
 
+        # bounds that can never hold are an error, as in CardEnc
+        if lower is not None and lower > len(a):
+            message = 'Lower bound {0} is larger than the vector length {1}'
+            raise ValueError(message.format(lower, len(a)))
+
+        if upper is not None and upper < 0:
+            raise ValueError('Negative upper bound: {0}'.format(upper))
+
+        if lower is not None and upper is not None and lower > upper:
+            message = 'Lower bound {0} is larger than upper bound {1}'
+            raise ValueError(message.format(lower, upper))
+
         vpool = cls._setup_pool([a, b], top_id, vpool)
 
         return a, b, vpool
+
+    @classmethod
+    def _bound_count(cls, x, if_clauses, only_if_clauses, lower, upper,
+                     vpool):
+        clauses = []
+
+        # the count is between 0 and len(x), so a lower bound of at most 0
+        # and an upper bound of at least len(x) always hold
+        if upper is not None and upper < len(x):
+            clauses += if_clauses
+            clauses += CardEnc.atmost(x, bound=upper, vpool=vpool).clauses
+
+        if lower is not None and lower > 0:
+            clauses += only_if_clauses
+            clauses += CardEnc.atleast(x, bound=lower, vpool=vpool).clauses
+
+        cnf = CNF(from_clauses=clauses)
+        cnf.nv = vpool.top  # the largest variable used so far
+
+        return cnf
 
     @classmethod
     def _encode(cls, a, b, strict, top_id, vpool):
@@ -383,29 +415,36 @@ class VecEnc(object):
 
     @classmethod
     def hamming_distance(cls, a, b, lower=None, upper=None, top_id=None,
-                        vpool=None):
+                         vpool=None):
         a, b, vpool = cls._setup_bounded_pair(
             a, b, lower, upper, top_id, vpool)
 
+        # x[i] stands for "a[i] and b[i] differ": if_differ makes it true if
+        # they do, and only_if_differ makes it true only if they do
         x = [vpool.id() for _ in range(len(a))]
-        clauses = []
+        if_differ, only_if_differ = [], []
+
         for ai, bi, xi in zip(a, b, x):
-            clauses += [[-ai, bi, xi],
-                        [ai, -bi, xi]]
+            if_differ += [[-ai, bi, xi], [ai, -bi, xi]]
+            only_if_differ += [[ai, bi, -xi], [-ai, -bi, -xi]]
 
-        if upper is not None:
-            clauses += CardEnc.atmost(x, bound=upper, vpool=vpool).clauses
+        return cls._bound_count(
+            x, if_differ, only_if_differ, lower, upper, vpool)
 
-        if lower is not None:
-            # forces xi = (ai == bi)
-            for ai, bi, xi in zip(a, b, x):
-                clauses += [[ai, bi, -xi],
-                            [-ai, -bi, -xi]]
+    @classmethod
+    def intersection_size(cls, a, b, lower=None, upper=None, top_id=None,
+                          vpool=None):
+        a, b, vpool = cls._setup_bounded_pair(
+            a, b, lower, upper, top_id, vpool)
 
-            # at least lower of the x[i] are true
-            clauses += CardEnc.atleast(x, bound=lower, vpool=vpool).clauses
+        # x[i] stands for "a[i] and b[i] are both true": if_both makes it
+        # true if they are, and only_if_both makes it true only if they are
+        x = [vpool.id() for _ in range(len(a))]
+        if_both, only_if_both = [], []
 
-        cnf = CNF(from_clauses=clauses)
-        cnf.nv = vpool.top  # the largest variable used so far
+        for ai, bi, xi in zip(a, b, x):
+            if_both.append([-ai, -bi, xi])
+            only_if_both += [[ai, -xi], [bi, -xi]]
 
-        return cnf
+        return cls._bound_count(
+            x, if_both, only_if_both, lower, upper, vpool)
