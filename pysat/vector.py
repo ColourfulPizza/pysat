@@ -52,7 +52,8 @@
     :math:`a_i \\neq b_i`, and their *intersection size* is the number of
     positions where :math:`a_i = b_i = 1`. For instance, the intersection
     size of two rows of the adjacency matrix of a graph is the number of
-    common neighbours of the two vertices.
+    common neighbours of the two vertices. Finally, :math:`a` and :math:`b`
+    are *disjoint* if their intersection size is 0.
 
     Access to all the encodings can be made through the main class of this
     module, which is :class:`.VecEnc`.
@@ -79,8 +80,9 @@ class VecEnc(object):
         :meth:`lex_leq` for :math:`a \\leq_{lex} b` and :meth:`lex_lt` for
         :math:`a <_{lex} b`. Two more, :meth:`hamming_distance` and
         :meth:`intersection_size`, bound counts over the positions of two
-        vectors. Given two lists of literals, each of these methods returns
-        an object of class :class:`pysat.formula.CNF` representing the
+        vectors, and :meth:`disjoint` forbids any position where both are
+        true. Given two lists of literals, each of these methods returns an
+        object of class :class:`pysat.formula.CNF` representing the
         resulting CNF formula.
 
         Since the class is abstract, there is no need to create an object of
@@ -260,10 +262,10 @@ class VecEnc(object):
         """
             A helper function for constraints that bound a count over the
             positions of two vectors of the same length, e.g.
-            :meth:`hamming_distance` and :meth:`intersection_size`. It
-            checks that a bound is given, checks the vectors, their lengths
-            and the bounds, and then sets up the pool. A given pool is left
-            unchanged if a check fails.
+            :meth:`hamming_distance`, :meth:`intersection_size` and
+            :meth:`disjoint`. It checks that a bound is given, checks the
+            vectors, their lengths and the bounds, and then sets up the
+            pool. A given pool is left unchanged if a check fails.
 
             :param a: the left-hand side vector of literals.
             :param b: the right-hand side vector of literals.
@@ -604,3 +606,55 @@ class VecEnc(object):
 
         return cls._bound_count(
             x, if_both, only_if_both, lower, upper, vpool)
+
+    @classmethod
+    def disjoint(cls, a, b, top_id=None, vpool=None):
+        """
+            This method can be used for creating a CNF encoding of the
+            constraint that two vectors of literals :math:`a` and :math:`b`
+            of the same length are *disjoint*, i.e. that there is no
+            position :math:`i` where :math:`a_i = b_i = 1`. This is the same
+            as ``intersection_size(a, b, upper=0)``, but the encoding needs
+            no helper variables: it has one binary clause
+            :math:`\\neg a_i \\vee \\neg b_i` per position. Parameters
+            ``top_id`` and ``vpool`` work as described in :class:`VecEnc`,
+            and only matter for the ``nv`` attribute of the result.
+
+            :param a: the left-hand side vector of literals.
+            :param b: the right-hand side vector of literals.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type a: iterable(int)
+            :type b: iterable(int)
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if a vector contains something other than a
+                non-zero integer, or if the vectors have different lengths.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.vector import VecEnc
+                >>> cnf = VecEnc.disjoint([1, 2, 3], [4, 5, 6])
+                >>> print(cnf.clauses)
+                [[-1, -4], [-2, -5], [-3, -6]]
+                >>> print(cnf.nv)
+                6
+        """
+
+        # disjoint means an intersection size of at most 0
+        a, b, vpool = cls._setup_bounded_pair(
+            a, b, lower=None, upper=0, top_id=top_id, vpool=vpool)
+
+        # a[i] and b[i] are never both true
+        clauses = [[-ai, -bi] for ai, bi in zip(a, b)]
+
+        cnf = CNF(from_clauses=clauses)
+        cnf.nv = vpool.top  # the largest variable used so far
+
+        return cnf
