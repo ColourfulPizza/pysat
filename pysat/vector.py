@@ -245,6 +245,49 @@ class VecEnc(object):
         return vpool
 
     @classmethod
+    def _setup_bounded_pair(cls, a, b, lower, upper, top_id, vpool):
+        """
+            A helper function for constraints that bound a count over the
+            positions of two vectors of the same length, e.g.
+            :meth:`hamming_distance` and :meth:`overlap`. It checks that a
+            bound is given, checks the vectors and their lengths, and then
+            sets up the pool. A given pool is left unchanged if a check
+            fails.
+
+            :param a: the left-hand side vector of literals.
+            :param b: the right-hand side vector of literals.
+            :param lower: the lower bound on the count, or ``None``.
+            :param upper: the upper bound on the count, or ``None``.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type a: iterable(int)
+            :type b: iterable(int)
+            :type lower: integer or None
+            :type upper: integer or None
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if a vector contains something other than a
+                non-zero integer, or if the vectors have different lengths.
+
+            :rtype: tuple(list(int), list(int), :class:`.IDPool`)
+        """
+
+        assert lower is not None or upper is not None, (
+            'You need to define a lower or an upper bound.')
+
+        a, b = cls._check_vectors([a, b])
+
+        if len(a) != len(b):
+            message = 'Vectors must have the same length: {0} and {1}'
+            raise ValueError(message.format(len(a), len(b)))
+
+        vpool = cls._setup_pool([a, b], top_id, vpool)
+
+        return a, b, vpool
+
+    @classmethod
     def _encode(cls, a, b, strict, top_id, vpool):
         """
             This is the method that implements both :meth:`lex_leq` and
@@ -341,18 +384,10 @@ class VecEnc(object):
     @classmethod
     def hamming_distance(cls, a, b, lower=None, upper=None, top_id=None,
                         vpool=None):
-        # lower and upper are integers
-        assert lower or upper, (
-                    'You need to define a lower or an upper bound.')
+        a, b, vpool = cls._setup_bounded_pair(
+            a, b, lower, upper, top_id, vpool)
 
-        if len(a) != len(b):
-            raise ValueError("lengths should be equal??")
-
-        n = len(a)
-        vpool = cls._setup_pool([a, b], top_id, vpool)
-        (a, b) = cls._check_vectors([a,b])
-
-        x = [vpool.id() for _ in range(n)]
+        x = [vpool.id() for _ in range(len(a))]
         clauses = []
         for ai, bi, xi in zip(a, b, x):
             clauses += [[-ai, bi, xi],
