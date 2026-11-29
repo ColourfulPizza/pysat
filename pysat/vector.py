@@ -57,6 +57,7 @@
 #
 #==============================================================================
 import numbers
+from pysat.card import CardEnc
 from pysat.formula import CNF, IDPool
 
 
@@ -357,12 +358,19 @@ class VecEnc(object):
             clauses += [[-ai, bi, xi],
                         [ai, -bi, xi]]
 
-        
-        
-        # # helper literals
-        # consider x = a xor b
-        # c(i, k) = x[i] ? c(i-1,k-1) : c(i-1,k)
-        # to encode that: (!c(i - 1,k) or c(i,k))
-        # also: c(i,k) or !x[i] or !c(i-1,k - 1)
-        # !a or b or x
-        # a or !b or x
+        if upper is not None:
+            clauses += CardEnc.atmost(x, bound=upper, vpool=vpool).clauses
+
+        if lower is not None:
+            # forces xi = (ai == bi)
+            for ai, bi, xi in zip(a, b, x):
+                clauses += [[ai, bi, -xi],
+                            [-ai, -bi, -xi]]
+
+            # at least lower of the x[i] are true
+            clauses += CardEnc.atleast(x, bound=lower, vpool=vpool).clauses
+
+        cnf = CNF(from_clauses=clauses)
+        cnf.nv = vpool.top  # the largest variable used so far
+
+        return cnf
