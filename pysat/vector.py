@@ -750,3 +750,9 @@ class MatEnc(object):
 
         cnf.nv = vpool.top
         return cnf
+
+    @classmethod
+    def lex_columns(cls, A, strict=False, top_id=None, vpool=None):
+        # the columns of A are the rows of its transpose
+        columns = [list(col) for col in zip(*A)]
+        return cls.lex_rows(columns, strict, top_id, vpool)
