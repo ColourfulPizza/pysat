@@ -737,3 +737,16 @@ class VecEnc(object):
         cnf.nv = vpool.top  # the largest variable used so far
 
         return cnf
+
+class MatEnc(object):
+    @classmethod
+    def lex_rows(cls, A, strict=False, top_id=None, vpool=None):
+        vpool = VecEnc._setup_pool(A, top_id, vpool)
+        encode = VecEnc.lex_lt if strict else VecEnc.lex_leq
+
+        cnf = CNF()
+        for (row, nextRow) in zip(A, A[1:]):
+            cnf.extend(encode(row, nextRow, vpool= vpool).clauses)
+
+        cnf.nv = vpool.top
+        return cnf
