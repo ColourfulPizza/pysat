@@ -756,3 +756,14 @@ class MatEnc(object):
         # the columns of A are the rows of its transpose
         columns = [list(col) for col in zip(*A)]
         return cls.lex_rows(columns, strict, top_id, vpool)
+
+    @classmethod
+    def lex2(cls, A, strict=False, top_id=None, vpool=None):
+        # one shared pool, so the helper variables of rows and columns differ
+        vpool = VecEnc._setup_pool(A, top_id, vpool)
+
+        cnf = cls.lex_rows(A, strict, vpool=vpool)
+        cnf.extend(cls.lex_columns(A, strict, vpool=vpool).clauses)
+
+        cnf.nv = vpool.top
+        return cnf
