@@ -767,3 +767,38 @@ class MatEnc(object):
 
         cnf.nv = vpool.top
         return cnf
+
+    @classmethod
+    def compose(cls, A, B, top_id=None, vpool=None):
+        A = VecEnc._check_vectors(A)
+        B = VecEnc._check_vectors(B)
+
+        n, t = len(A), len(B)
+        m = len(B[0]) if B else 0
+        vpool = VecEnc._setup_pool(A + B, top_id, vpool)
+
+        R = [[vpool.id() for _ in range(m)] for _ in range(n)]
+
+        clauses = []
+        for i in range(n):
+            for j in range(m):
+                p = [vpool.id() for _ in range(t)]
+
+                for k in range(t):
+                    # p[k] can be true only if A[i][k] and B[k][j] are
+                    clauses.append([-p[k], A[i][k]])
+                    clauses.append([-p[k], B[k][j]])
+
+                    # A[i][k] and B[k][j] make R[i][j] true
+                    clauses.append([R[i][j], -A[i][k], -B[k][j]])
+
+                # R[i][j] needs some p[k] to be true
+                clauses.append([-R[i][j]] + p)
+
+        cnf = CNF(from_clauses=clauses)
+        cnf.nv = vpool.top  # the largest variable used so far
+
+        return cnf, R
+
+    
+
