@@ -17,13 +17,16 @@
         :nosignatures:
 
         VecEnc
+        MatEnc
 
     ==================
     Module description
     ==================
 
     This module provides CNF encodings of constraints over *vectors* of
-    Boolean literals, i.e. ordered lists of literals such as ``[1, -2, 3]``.
+    Boolean literals, i.e. ordered lists of literals such as ``[1, -2, 3]``,
+    and over *matrices* of literals, i.e. lists of rows of equal length such
+    as ``[[1, 2], [3, 4]]``.
     Similarly to :mod:`pysat.card` and :mod:`pysat.pb`, each encoding takes
     the literals of a constraint and returns a CNF formula, which can be
     added to a SAT solver or combined with other formulas.
@@ -56,8 +59,12 @@
     are *disjoint* if their intersection size is 0, and :math:`a` is a
     *subset* of :math:`b` if :math:`b_i = 1` wherever :math:`a_i = 1`.
 
-    Access to all the encodings can be made through the main class of this
-    module, which is :class:`.VecEnc`.
+    For matrices, the module can order the rows, the columns, or both
+    lexicographically, and can encode the Boolean product
+    :math:`A \\circ B` of two matrices.
+
+    The encodings over vectors are provided by class :class:`.VecEnc`, and
+    those over matrices by class :class:`.MatEnc`.
 
     ==============
     Module details
@@ -844,8 +851,10 @@ class MatEnc(object):
 
                 >>> from pysat.vector import MatEnc
                 >>> cnf = MatEnc.lex2([[1, 2], [3, 4]])
-                >>> print(cnf.clauses)
-                [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4], [-1, 2], [-1, 6], [2, 6], [-6, -3, 4]]
+                >>> print(cnf.clauses[:4])  # the rows
+                [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4]]
+                >>> print(cnf.clauses[4:])  # the columns
+                [[-1, 2], [-1, 6], [2, 6], [-6, -3, 4]]
                 >>> print(cnf.nv)
                 6
         """
@@ -902,8 +911,10 @@ class MatEnc(object):
                 >>> cnf, R = MatEnc.compose([[1, 2]], [[3], [4]])
                 >>> print(R)
                 [[5]]
-                >>> print(cnf.clauses)
-                [[-6, 1], [-6, 3], [5, -1, -3], [-7, 2], [-7, 4], [5, -2, -4], [-5, 6, 7]]
+                >>> print(cnf.clauses[:3])
+                [[-6, 1], [-6, 3], [5, -1, -3]]
+                >>> print(cnf.clauses[3:])
+                [[-7, 2], [-7, 4], [5, -2, -4], [-5, 6, 7]]
         """
 
         A, n, t = cls._check_matrix(A)
