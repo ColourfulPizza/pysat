@@ -776,8 +776,8 @@ class MatEnc(object):
             :type top_id: integer or None
             :type vpool: :class:`.IDPool`
 
-            :raises ValueError: if the matrix contains something other than
-                a non-zero integer.
+            :raises ValueError: if ``A`` is not a non-empty matrix of
+                literals with rows of equal length.
 
             :rtype: :class:`pysat.formula.CNF`
 
@@ -790,7 +790,7 @@ class MatEnc(object):
                 [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4]]
         """
 
-        A = VecEnc._check_vectors(A)
+        A, _, _ = cls._check_matrix(A)
         vpool = VecEnc._setup_pool(A, top_id, vpool)
         encode = VecEnc.lex_lt if strict else VecEnc.lex_leq
 
@@ -821,6 +821,8 @@ class MatEnc(object):
                 [[-1, 2], [-1, 5], [2, 5], [-5, -3, 4]]
         """
 
+        A, _, _ = cls._check_matrix(A)
+
         # the columns of A are the rows of its transpose
         columns = [list(col) for col in zip(*A)]
 
@@ -849,7 +851,8 @@ class MatEnc(object):
         """
 
         # one shared pool, so that rows and columns get different helpers
-        vpool = VecEnc._setup_pool(VecEnc._check_vectors(A), top_id, vpool)
+        A, _, _ = cls._check_matrix(A)
+        vpool = VecEnc._setup_pool(A, top_id, vpool)
 
         cnf = cls.lex_rows(A, strict, vpool=vpool)
         cnf.extend(cls.lex_columns(A, strict, vpool=vpool).clauses)
@@ -884,8 +887,9 @@ class MatEnc(object):
             :type top_id: integer or None
             :type vpool: :class:`.IDPool`
 
-            :raises ValueError: if a matrix contains something other than a
-                non-zero integer, or if the sizes of the matrices do not fit.
+            :raises ValueError: if ``A`` or ``B`` is not a non-empty matrix
+                of literals, or if the columns of ``A`` do not match the
+                rows of ``B``.
 
             :returns: the formula and the matrix ``R`` of new variables.
             :rtype: tuple(:class:`pysat.formula.CNF`, list(list(int)))
@@ -902,17 +906,12 @@ class MatEnc(object):
                 [[-6, 1], [-6, 3], [5, -1, -3], [-7, 2], [-7, 4], [5, -2, -4], [-5, 6, 7]]
         """
 
-        A = VecEnc._check_vectors(A)
-        B = VecEnc._check_vectors(B)
+        A, n, t = cls._check_matrix(A)
+        B, t_b, m = cls._check_matrix(B)
 
-        n, t = len(A), len(B)
-        m = len(B[0]) if B else 0
-
-        if any(len(row) != t for row in A):
-            raise ValueError('Every row of A must have {0} entries, one '
-                             'for each row of B'.format(t))
-        if any(len(row) != m for row in B):
-            raise ValueError('All rows of B must have the same length')
+        if t != t_b:
+            message = 'Cannot compose a {0}x{1} matrix with a {2}x{3} matrix'
+            raise ValueError(message.format(n, t, t_b, m))
 
         vpool = VecEnc._setup_pool(A + B, top_id, vpool)
 
@@ -938,3 +937,38 @@ class MatEnc(object):
         cnf.nv = vpool.top  # the largest variable used so far
 
         return cnf, R
+
+    @classmethod
+    def _check_matrix(cls, A):
+        """
+            A helper function to check that ``A`` is a non-empty matrix of
+            literals, i.e. a non-empty list of rows of equal, non-zero
+            length. The caller's matrix is never modified.
+
+            :param A: the matrix of literals, as a list of rows.
+            :type A: iterable(iterable(int))
+
+            :raises ValueError: if ``A`` is not a non-empty matrix of
+                literals with rows of equal length.
+
+            :returns: a copy of ``A`` made of plain integers, and its
+                number of rows and columns.
+            :rtype: tuple(list(list(int)), int, int)
+        """
+
+        try:
+            A = VecEnc._check_vectors(A)
+        except TypeError:
+            # e.g. a plain list of literals, whose rows are not iterable
+            raise ValueError('Not a matrix: expected a list of rows')
+
+        if not A or not A[0]:
+            raise ValueError('A matrix must have at least one row and one '
+                             'column')
+
+        n, m = len(A), len(A[0])
+
+        if any(len(row) != m for row in A):
+            raise ValueError('All rows of a matrix must have the same length')
+
+        return A, n, m
