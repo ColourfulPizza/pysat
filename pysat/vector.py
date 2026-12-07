@@ -738,43 +738,182 @@ class VecEnc(object):
 
         return cnf
 
+
+#
+#==============================================================================
 class MatEnc(object):
+    """
+        This abstract class is responsible for the creation of constraints
+        over matrices of literals encoded to a CNF formula. A matrix is
+        given as a list of rows, each row being a list of literals. The
+        methods :meth:`lex_rows`, :meth:`lex_columns` and :meth:`lex2`
+        create lexicographic ordering constraints on the rows and columns
+        of a matrix, while :meth:`compose` encodes the Boolean product of
+        two matrices. The lexicographic constraints can be used for
+        symmetry breaking.
+
+        As with :class:`VecEnc`, the methods should be called directly as
+        class methods, and either ``top_id`` or ``vpool`` (but not both)
+        can be given to control the numbering of helper variables.
+    """
+
     @classmethod
     def lex_rows(cls, A, strict=False, top_id=None, vpool=None):
+        """
+            Create a CNF encoding of the constraint that the rows of matrix
+            ``A`` are in lexicographic order, i.e. each row is
+            :math:`\\leq_{lex}` the next one, or :math:`<_{lex}` if
+            ``strict`` is true. Each pair of neighbouring rows is encoded
+            with :meth:`VecEnc.lex_leq` or :meth:`VecEnc.lex_lt`.
+
+            :param A: the matrix of literals, as a list of rows.
+            :param strict: whether the rows must be strictly increasing.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type A: list(list(int))
+            :type strict: bool
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if the matrix contains something other than
+                a non-zero integer.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.vector import MatEnc
+                >>> print(MatEnc.lex_rows([[1, 2], [3, 4]]).clauses)
+                [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4]]
+        """
+
+        A = VecEnc._check_vectors(A)
         vpool = VecEnc._setup_pool(A, top_id, vpool)
         encode = VecEnc.lex_lt if strict else VecEnc.lex_leq
 
         cnf = CNF()
-        for (row, nextRow) in zip(A, A[1:]):
-            cnf.extend(encode(row, nextRow, vpool= vpool).clauses)
+        for row, next_row in zip(A, A[1:]):
+            cnf.extend(encode(row, next_row, vpool=vpool).clauses)
 
-        cnf.nv = vpool.top
+        cnf.nv = vpool.top  # the largest variable used so far
+
         return cnf
 
     @classmethod
     def lex_columns(cls, A, strict=False, top_id=None, vpool=None):
+        """
+            Create a CNF encoding of the constraint that the columns of
+            matrix ``A`` are in lexicographic order. This is
+            :meth:`lex_rows` applied to the transpose of ``A``. The
+            parameters are the same as for :meth:`lex_rows`.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.vector import MatEnc
+                >>> print(MatEnc.lex_columns([[1, 2], [3, 4]]).clauses)
+                [[-1, 2], [-1, 5], [2, 5], [-5, -3, 4]]
+        """
+
         # the columns of A are the rows of its transpose
         columns = [list(col) for col in zip(*A)]
+
         return cls.lex_rows(columns, strict, top_id, vpool)
 
     @classmethod
     def lex2(cls, A, strict=False, top_id=None, vpool=None):
-        # one shared pool, so the helper variables of rows and columns differ
-        vpool = VecEnc._setup_pool(A, top_id, vpool)
+        """
+            Create a CNF encoding of the constraint that both the rows and
+            the columns of matrix ``A`` are in lexicographic order. The
+            parameters are the same as for :meth:`lex_rows`; ``strict``
+            applies to both the rows and the columns.
+
+            :rtype: :class:`pysat.formula.CNF`
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.vector import MatEnc
+                >>> cnf = MatEnc.lex2([[1, 2], [3, 4]])
+                >>> print(cnf.clauses)
+                [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4], [-1, 2], [-1, 6], [2, 6], [-6, -3, 4]]
+                >>> print(cnf.nv)
+                6
+        """
+
+        # one shared pool, so that rows and columns get different helpers
+        vpool = VecEnc._setup_pool(VecEnc._check_vectors(A), top_id, vpool)
 
         cnf = cls.lex_rows(A, strict, vpool=vpool)
         cnf.extend(cls.lex_columns(A, strict, vpool=vpool).clauses)
 
-        cnf.nv = vpool.top
+        cnf.nv = vpool.top  # the largest variable used so far
+
         return cnf
 
     @classmethod
     def compose(cls, A, B, top_id=None, vpool=None):
+        """
+            Create a CNF encoding of the Boolean product
+            :math:`R = A \\circ B` of an :math:`n \\times t` matrix ``A``
+            and a :math:`t \\times m` matrix ``B``, i.e. of
+            :math:`R_{ij} \\leftrightarrow \\bigvee_k (A_{ik} \\wedge
+            B_{kj})`. Each entry of ``R`` is a new variable, which can be
+            used in further constraints.
+
+            For each triple :math:`i, j, k`, a helper variable
+            :math:`p_{ijk}` is introduced, which can be true only if both
+            :math:`A_{ik}` and :math:`B_{kj}` are. The encoding has three
+            clauses per triple and one clause per entry of ``R``, requiring
+            some :math:`p_{ijk}` to be true whenever :math:`R_{ij}` is.
+
+            :param A: the left-hand side matrix of literals.
+            :param B: the right-hand side matrix of literals.
+            :param top_id: top variable identifier used so far.
+            :param vpool: variable pool for counting the number of variables.
+
+            :type A: list(list(int))
+            :type B: list(list(int))
+            :type top_id: integer or None
+            :type vpool: :class:`.IDPool`
+
+            :raises ValueError: if a matrix contains something other than a
+                non-zero integer, or if the sizes of the matrices do not fit.
+
+            :returns: the formula and the matrix ``R`` of new variables.
+            :rtype: tuple(:class:`pysat.formula.CNF`, list(list(int)))
+
+            Example:
+
+            .. code-block:: python
+
+                >>> from pysat.vector import MatEnc
+                >>> cnf, R = MatEnc.compose([[1, 2]], [[3], [4]])
+                >>> print(R)
+                [[5]]
+                >>> print(cnf.clauses)
+                [[-6, 1], [-6, 3], [5, -1, -3], [-7, 2], [-7, 4], [5, -2, -4], [-5, 6, 7]]
+        """
+
         A = VecEnc._check_vectors(A)
         B = VecEnc._check_vectors(B)
 
         n, t = len(A), len(B)
         m = len(B[0]) if B else 0
+
+        if any(len(row) != t for row in A):
+            raise ValueError('Every row of A must have {0} entries, one '
+                             'for each row of B'.format(t))
+        if any(len(row) != m for row in B):
+            raise ValueError('All rows of B must have the same length')
+
         vpool = VecEnc._setup_pool(A + B, top_id, vpool)
 
         R = [[vpool.id() for _ in range(m)] for _ in range(n)]
@@ -799,6 +938,3 @@ class MatEnc(object):
         cnf.nv = vpool.top  # the largest variable used so far
 
         return cnf, R
-
-    
-
