@@ -1,4 +1,5 @@
-"""Correctness and variable numbering checks for the vector encodings."""
+"""Correctness and variable numbering checks for the vector and matrix
+encodings."""
 from itertools import product
 import operator
 
@@ -6,7 +7,7 @@ import pytest
 
 from pysat.formula import IDPool
 from pysat.solvers import Solver
-from pysat.vector import VecEnc
+from pysat.vector import MatEnc, VecEnc
 
 
 # both encodings, for the tests that apply to each of them
@@ -276,3 +277,118 @@ def test_lex_vpool(method, compare):
     cnf = check(method, compare, a, b, vpool=pool)
     assert helper_vars(cnf, a, b) == [7]
     assert cnf.nv == pool.top == 7
+
+
+#
+#==============================================================================
+# MatEnc
+# matrix shapes, as numbers of rows and columns
+SHAPES = [pytest.param(1, 1, id='1x1'),
+          pytest.param(1, 3, id='1x3'),
+          pytest.param(3, 1, id='3x1'),
+          pytest.param(2, 3, id='2x3'),
+          pytest.param(3, 3, id='3x3')]
+
+
+def matrix(n, m, start=1):
+    """
+        An ``n x m`` matrix over the variables ``start``, ``start + 1``,
+        and so on, filled row by row. Even variables are negated, so that
+        the matrix has literals of both signs.
+    """
+
+    A = []
+    var = start
+
+    for _ in range(n):
+        row = []
+        for _ in range(m):
+            row.append(var if var % 2 else -var)
+            var += 1
+        A.append(row)
+
+    return A
+
+
+def assignments(variables):
+    """
+        All assignments of the given variables, each as a dict mapping
+        every variable to True or False.
+    """
+
+    for values in product((False, True), repeat=len(variables)):
+        yield dict(zip(variables, values))
+
+
+def literal_value(lit, assignment):
+    """
+        The value of literal ``lit`` under ``assignment``.
+    """
+
+    if lit > 0:
+        return assignment[lit]
+
+    return not assignment[-lit]
+
+
+def test_lex_rows_example():
+    # the example from the docstring of lex_rows
+    cnf = MatEnc.lex_rows([[1, 2], [3, 4]])
+    assert cnf.clauses == [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4]]
+
+
+@pytest.mark.parametrize('strict', [False, True])
+@pytest.mark.parametrize('n, m', SHAPES)
+def test_lex_rows(strict, n, m):
+    # Take a matrix of variables and try every assignment of them.
+    # If the rows are lexicographically sorted, the encoding must hold.
+    # If they are not, it must fail. Python's own comparison decides
+    # which one is expected. So the encoding is correct for these shapes.
+    A = matrix(n, m)
+    variables = list(range(1, n * m + 1))
+    compare = operator.lt if strict else operator.le
+
+    cnf = MatEnc.lex_rows(A, strict=strict)
+
+    with Solver(name='g3', bootstrap_with=cnf.clauses) as solver:
+        for assignment in assignments(variables):
+            # the assignment as literals, for the solver
+            assumptions = []
+            for var, is_true in assignment.items():
+                assumptions.append(var if is_true else -var)
+
+            # the values of each row; Python compares lists
+            # lexicographically, with False < True
+            row_values = []
+            for row in A:
+                row_values.append([literal_value(lit, assignment)
+                                   for lit in row])
+
+            # the rows are in order if each one compares well with the next
+            expected = True
+            for row, next_row in zip(row_values, row_values[1:]):
+                if not compare(row, next_row):
+                    expected = False
+
+            assert solver.solve(assumptions=assumptions) == expected
+
+
+def test_lex_rows_numbering():
+    # a 3 x 2 matrix has two pairs of neighbouring rows, with one helper
+    # variable each
+    A = matrix(3, 2)
+    inputs = [lit for row in A for lit in row]
+
+    # the helper variables come right after top_id
+    cnf = MatEnc.lex_rows(A, top_id=20)
+    assert helper_vars(cnf, inputs, []) == [21, 22]
+    assert cnf.nv == 22
+
+    # with a pool, occupied ranges are skipped and the pool moves on
+    pool = IDPool(occupied=[[7, 10]])
+    cnf = MatEnc.lex_rows(A, vpool=pool)
+    assert helper_vars(cnf, inputs, []) == [11, 12]
+    assert cnf.nv == pool.top == 12
+
+    with pytest.raises(AssertionError):
+        MatEnc.lex_rows(A, top_id=5, vpool=IDPool())
