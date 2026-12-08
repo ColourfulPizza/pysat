@@ -343,7 +343,7 @@ def test_lex_rows(strict, n, m):
     A = matrix(n, m)
     cnf = MatEnc.lex_rows(A, strict=strict)
 
-    check_sorted(cnf, A, strict)
+    check_sorted(cnf, [A], strict)
 
 
 def test_lex_rows_numbering():
@@ -367,15 +367,20 @@ def test_lex_rows_numbering():
         MatEnc.lex_rows(A, top_id=5, vpool=IDPool())
 
 
-def check_sorted(cnf, vectors, strict):
+def check_sorted(cnf, groups, strict):
     """
-        Try every assignment of the variables in ``vectors``. If the
-        vectors are lexicographically sorted, the encoding must hold. If
-        they are not, it must fail. Python's own comparison decides which
-        one is expected.
+        Try every assignment of the variables in ``groups``, where each
+        group is a list of vectors. If the vectors of every group are
+        lexicographically sorted, the encoding must hold. If not, it must
+        fail. Python's own comparison decides which one is expected.
     """
 
-    variables = sorted(set(abs(lit) for vec in vectors for lit in vec))
+    variables = set()
+    for vectors in groups:
+        for vec in vectors:
+            variables.update(abs(lit) for lit in vec)
+    variables = sorted(variables)
+
     compare = operator.lt if strict else operator.le
 
     with Solver(name='g3', bootstrap_with=cnf.clauses) as solver:
@@ -385,17 +390,19 @@ def check_sorted(cnf, vectors, strict):
             for var, is_true in assignment.items():
                 assumptions.append(var if is_true else -var)
 
-            # the values of each vector; Python compares lists
-            # lexicographically, with False < True
-            values = []
-            for vec in vectors:
-                values.append([literal_value(lit, assignment) for lit in vec])
-
-            # sorted if each vector compares well with the next one
             expected = True
-            for vec, next_vec in zip(values, values[1:]):
-                if not compare(vec, next_vec):
-                    expected = False
+            for vectors in groups:
+                # the values of each vector; Python compares lists
+                # lexicographically, with False < True
+                values = []
+                for vec in vectors:
+                    values.append([literal_value(lit, assignment)
+                                   for lit in vec])
+
+                # sorted if each vector compares well with the next one
+                for vec, next_vec in zip(values, values[1:]):
+                    if not compare(vec, next_vec):
+                        expected = False
 
             assert solver.solve(assumptions=assumptions) == expected
 
@@ -416,4 +423,46 @@ def test_lex_columns(strict, n, m):
     for j in range(m):
         columns.append([row[j] for row in A])
 
-    check_sorted(cnf, columns, strict)
+    check_sorted(cnf, [columns], strict)
+
+
+def test_lex2_example():
+    # the example from the docstring of lex2
+    cnf = MatEnc.lex2([[1, 2], [3, 4]])
+    assert cnf.clauses == [[-1, 3], [-1, 5], [3, 5], [-5, -2, 4],
+                           [-1, 2], [-1, 6], [2, 6], [-6, -3, 4]]
+    assert cnf.nv == 6
+
+
+@pytest.mark.parametrize('strict', [False, True])
+@pytest.mark.parametrize('n, m', SHAPES)
+def test_lex2(strict, n, m):
+    A = matrix(n, m)
+    cnf = MatEnc.lex2(A, strict=strict)
+
+    columns = []
+    for j in range(m):
+        columns.append([row[j] for row in A])
+
+    check_sorted(cnf, [A, columns], strict)
+
+
+def test_lex2_numbering():
+    # in a 3 x 2 matrix, the rows get two helper variables and the columns
+    # get two more, all different
+    A = matrix(3, 2)
+    inputs = [lit for row in A for lit in row]
+
+    # the helper variables come right after top_id
+    cnf = MatEnc.lex2(A, top_id=20)
+    assert helper_vars(cnf, inputs, []) == [21, 22, 23, 24]
+    assert cnf.nv == 24
+
+    # with a pool, occupied ranges are skipped and the pool moves on
+    pool = IDPool(occupied=[[7, 10]])
+    cnf = MatEnc.lex2(A, vpool=pool)
+    assert helper_vars(cnf, inputs, []) == [11, 12, 13, 14]
+    assert cnf.nv == pool.top == 14
+
+    with pytest.raises(AssertionError):
+        MatEnc.lex2(A, top_id=5, vpool=IDPool())
