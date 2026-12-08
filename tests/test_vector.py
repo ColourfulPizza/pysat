@@ -570,3 +570,42 @@ MISMATCHED = [pytest.param([[1, 2]], [[3]], id='too_few_rows'),
 def test_compose_mismatched(A, B):
     with pytest.raises(ValueError):
         MatEnc.compose(A, B)
+
+
+# inputs that are not non-empty matrices of literals
+NOT_MATRICES = [pytest.param([], id='empty'),
+                pytest.param([[]], id='no_columns'),
+                pytest.param([[1, 2], [3]], id='uneven'),
+                pytest.param([1, 2], id='vector'),
+                pytest.param([[1, 0]], id='zero'),
+                pytest.param([[True]], id='bool'),
+                pytest.param(None, id='none')]
+
+
+@pytest.mark.parametrize('A', NOT_MATRICES)
+def test_not_matrices(A):
+    # every method checks its input with _check_matrix
+    with pytest.raises(ValueError):
+        MatEnc.lex_rows(A)
+
+    with pytest.raises(ValueError):
+        MatEnc.lex_columns(A)
+
+    with pytest.raises(ValueError):
+        MatEnc.lex2(A)
+
+    with pytest.raises(ValueError):
+        MatEnc.compose(A, [[1]])
+
+    with pytest.raises(ValueError):
+        MatEnc.compose([[1]], A)
+
+
+def test_matrix_tuples():
+    # tuples give the same encoding as lists, and the input is not changed
+    A = [[1, -2], [3, 4]]
+    T = ((1, -2), (3, 4))
+
+    assert MatEnc.lex2(T).clauses == MatEnc.lex2(A).clauses
+    assert MatEnc.compose(T, T)[0].clauses == MatEnc.compose(A, A)[0].clauses
+    assert A == [[1, -2], [3, 4]]
