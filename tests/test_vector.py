@@ -279,6 +279,89 @@ def test_lex_vpool(method, compare):
     assert cnf.nv == pool.top == 7
 
 
+def is_subset(left, right):
+    """
+        Whether vector ``left`` is a subset of vector ``right``, i.e.
+        ``right`` is true wherever ``left`` is.
+    """
+
+    for x, y in zip(left, right):
+        if x and not y:
+            return False
+
+    return True
+
+
+def is_proper_subset(left, right):
+    """
+        Whether vector ``left`` is a subset of vector ``right`` and the two
+        vectors differ.
+    """
+
+    return is_subset(left, right) and left != right
+
+
+def test_subset_example():
+    # the examples from the docstring of subset
+    assert VecEnc.subset([1, 2], [3, 4]).clauses == [[-1, 3], [-2, 4]]
+
+    cnf = VecEnc.subset([1, 2], [3, 4], strict=True)
+    assert cnf.clauses[2:] == [[-5, -1], [-5, 3], [-6, -2], [-6, 4], [5, 6]]
+    assert cnf.nv == 6
+
+
+@pytest.mark.parametrize('strict', [False, True])
+@pytest.mark.parametrize('n', range(5))
+def test_subset(strict, n):
+    # n = 0 included: two empty vectors are equal, so the empty vector is a
+    # subset of itself, but not a proper one
+    a, b = vectors(n, n)
+    compare = is_proper_subset if strict else is_subset
+
+    check(VecEnc.subset, compare, a, b, strict=strict)
+
+
+@pytest.mark.parametrize('strict', [False, True])
+def test_subset_shared_variables(strict):
+    compare = is_proper_subset if strict else is_subset
+
+    check(VecEnc.subset, compare, [1, -2, 3], [1, 2, -1], strict=strict)
+    check(VecEnc.subset, compare, [1, -2], [1, -2], strict=strict)
+
+
+def test_subset_numbering():
+    a, b = vectors(3, 3)
+
+    # the non-strict encoding has no helper variables
+    cnf = VecEnc.subset(a, b, top_id=20)
+    assert helper_vars(cnf, a, b) == []
+    assert cnf.nv == 20
+
+    # the strict one has one per position, right after top_id
+    cnf = VecEnc.subset(a, b, strict=True, top_id=20)
+    assert helper_vars(cnf, a, b) == [21, 22, 23]
+    assert cnf.nv == 23
+
+    # with a pool, occupied ranges are skipped and the pool moves on
+    pool = IDPool(occupied=[[7, 10]])
+    cnf = VecEnc.subset(a, b, strict=True, vpool=pool)
+    assert helper_vars(cnf, a, b) == [11, 12, 13]
+    assert cnf.nv == pool.top == 13
+
+    with pytest.raises(AssertionError):
+        VecEnc.subset(a, b, top_id=5, vpool=IDPool())
+
+
+@pytest.mark.parametrize('a, b', NOT_LITERALS)
+def test_subset_not_literals(a, b):
+    with pytest.raises(ValueError):
+        VecEnc.subset(a, b)
+
+
+def test_subset_different_lengths():
+    with pytest.raises(ValueError):
+        VecEnc.subset([1, 2], [3])
+
 #
 #==============================================================================
 # MatEnc
