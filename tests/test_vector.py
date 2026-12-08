@@ -362,6 +362,65 @@ def test_subset_different_lengths():
     with pytest.raises(ValueError):
         VecEnc.subset([1, 2], [3])
 
+def is_disjoint(left, right):
+    """
+        Whether vectors ``left`` and ``right`` are never both true at the
+        same position.
+    """
+
+    for x, y in zip(left, right):
+        if x and y:
+            return False
+
+    return True
+
+
+def test_disjoint_example():
+    # the example from the docstring of disjoint
+    cnf = VecEnc.disjoint([1, 2, 3], [4, 5, 6])
+    assert cnf.clauses == [[-1, -4], [-2, -5], [-3, -6]]
+    assert cnf.nv == 6
+
+
+@pytest.mark.parametrize('n', range(5))
+def test_disjoint(n):
+    a, b = vectors(n, n)
+    check(VecEnc.disjoint, is_disjoint, a, b)
+
+
+def test_disjoint_shared_variables():
+    check(VecEnc.disjoint, is_disjoint, [1, -2, 3], [-1, 2, 1])
+    check(VecEnc.disjoint, is_disjoint, [1, -2], [1, -2])
+
+
+def test_disjoint_numbering():
+    # there are no helper variables, so nv is the largest input variable,
+    # or top_id if it is larger
+    a, b = vectors(3, 3)
+
+    cnf = VecEnc.disjoint(a, b, top_id=20)
+    assert helper_vars(cnf, a, b) == []
+    assert cnf.nv == 20
+
+    # a pool is moved past the input variables
+    pool = IDPool()
+    cnf = VecEnc.disjoint(a, b, vpool=pool)
+    assert cnf.nv == pool.top == 6
+
+    with pytest.raises(AssertionError):
+        VecEnc.disjoint(a, b, top_id=5, vpool=IDPool())
+
+
+@pytest.mark.parametrize('a, b', NOT_LITERALS)
+def test_disjoint_not_literals(a, b):
+    with pytest.raises(ValueError):
+        VecEnc.disjoint(a, b)
+
+
+def test_disjoint_different_lengths():
+    with pytest.raises(ValueError):
+        VecEnc.disjoint([1, 2], [3])
+
 #
 #==============================================================================
 # MatEnc
