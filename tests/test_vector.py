@@ -466,3 +466,107 @@ def test_lex2_numbering():
 
     with pytest.raises(AssertionError):
         MatEnc.lex2(A, top_id=5, vpool=IDPool())
+
+
+def check_compose(cnf, R, A, B):
+    """
+        Try every assignment of the variables in ``A`` and ``B``. The
+        encoding must always hold, and must force each entry of ``R`` to
+        the Boolean product computed in Python: ``R[i][j]`` is true if
+        ``A[i][k]`` and ``B[k][j]`` are both true for some ``k``.
+    """
+
+    variables = set()
+    for row in A + B:
+        variables.update(abs(lit) for lit in row)
+    variables = sorted(variables)
+
+    with Solver(name='g3', bootstrap_with=cnf.clauses) as solver:
+        for assignment in assignments(variables):
+            # the assignment as literals, for the solver
+            assumptions = []
+            for var, is_true in assignment.items():
+                assumptions.append(var if is_true else -var)
+
+            assert solver.solve(assumptions=assumptions)
+
+            for i in range(len(R)):
+                for j in range(len(R[i])):
+                    expected = False
+                    for k in range(len(B)):
+                        a = literal_value(A[i][k], assignment)
+                        b = literal_value(B[k][j], assignment)
+                        if a and b:
+                            expected = True
+
+                    # R[i][j] is forced, so it cannot take the other value
+                    wrong = -R[i][j] if expected else R[i][j]
+                    assert not solver.solve(assumptions=assumptions + [wrong])
+
+
+def test_compose_example():
+    # the example from the docstring of compose
+    cnf, R = MatEnc.compose([[1, 2]], [[3], [4]])
+    assert R == [[5]]
+    assert cnf.clauses == [[-6, 1], [-6, 3], [5, -1, -3],
+                           [-7, 2], [-7, 4], [5, -2, -4], [-5, 6, 7]]
+
+
+# shapes of A and B, as n, t and m, where A is an n x t matrix and B is a
+# t x m matrix
+COMPOSE_SHAPES = [pytest.param(1, 1, 1, id='1x1_1x1'),
+                  pytest.param(1, 3, 1, id='1x3_3x1'),
+                  pytest.param(3, 1, 2, id='3x1_1x2'),
+                  pytest.param(2, 2, 2, id='2x2_2x2')]
+
+
+@pytest.mark.parametrize('n, t, m', COMPOSE_SHAPES)
+def test_compose(n, t, m):
+    A = matrix(n, t)
+    B = matrix(t, m, start=n * t + 1)
+    cnf, R = MatEnc.compose(A, B)
+
+    check_compose(cnf, R, A, B)
+
+
+def test_compose_same_matrix():
+    # A o A, e.g. the pairs of nodes connected by a path of two edges
+    # for a graph with Adjacency matrix A
+    A = [[1, -2], [2, 3]]
+    cnf, R = MatEnc.compose(A, A)
+
+    check_compose(cnf, R, A, A)
+
+
+def test_compose_numbering():
+    # a 2 x 3 matrix times a 3 x 2 matrix: R has 2 * 2 entries, and each
+    # entry gets 3 helper variables, one for each k
+    A = matrix(2, 3)
+    B = matrix(3, 2, start=7)
+
+    # R comes right after top_id, and then the 12 helper variables, with
+    # three clauses per helper and one per entry of R
+    cnf, R = MatEnc.compose(A, B, top_id=20)
+    assert R == [[21, 22], [23, 24]]
+    assert cnf.nv == 24 + 12
+    assert len(cnf.clauses) == 3 * 12 + 4
+
+    # with a pool, occupied ranges are skipped and the pool moves on
+    pool = IDPool(occupied=[[13, 15]])
+    cnf, R = MatEnc.compose(A, B, vpool=pool)
+    assert R == [[16, 17], [18, 19]]
+    assert cnf.nv == pool.top == 19 + 12
+
+    with pytest.raises(AssertionError):
+        MatEnc.compose(A, B, top_id=5, vpool=IDPool())
+
+
+# matrices A and B where the columns of A do not match the rows of B
+MISMATCHED = [pytest.param([[1, 2]], [[3]], id='too_few_rows'),
+              pytest.param([[1]], [[2], [3]], id='too_many_rows')]
+
+
+@pytest.mark.parametrize('A, B', MISMATCHED)
+def test_compose_mismatched(A, B):
+    with pytest.raises(ValueError):
+        MatEnc.compose(A, B)
