@@ -450,10 +450,14 @@ def within(count, lower, upper):
     return True
 
 
-# bounds that are out of range or inverted, for vectors of length 2
+# bounds that are not integers, out of range or inverted, for vectors of
+# length 2
 BAD_BOUNDS = [pytest.param(3, None, id='lower_too_large'),
               pytest.param(None, -1, id='negative_upper'),
-              pytest.param(2, 1, id='inverted')]
+              pytest.param(2, 1, id='inverted'),
+              pytest.param(1.5, None, id='float'),
+              pytest.param(None, '1', id='string'),
+              pytest.param(True, None, id='bool')]
 
 
 def test_intersection_size_example():

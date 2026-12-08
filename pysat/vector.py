@@ -292,13 +292,20 @@ class VecEnc(object):
 
             :raises ValueError: if a vector contains something other than a
                 non-zero integer, if the vectors have different lengths, or
-                if the bounds are out of range or inverted.
+                if a bound is not an integer, or is out of range or
+                inverted.
 
             :rtype: tuple(list(int), list(int), :class:`.IDPool`)
         """
 
         assert lower is not None or upper is not None, (
             'You need to define a lower or an upper bound.')
+
+        # bool is a subclass of int, but True is not a bound of 1
+        for bound in (lower, upper):
+            integral = isinstance(bound, numbers.Integral)
+            if bound is not None and (not integral or isinstance(bound, bool)):
+                raise ValueError('Not an integer bound: {0!r}'.format(bound))
 
         a, b = cls._check_vectors([a, b])
 
@@ -504,9 +511,9 @@ class VecEnc(object):
 
             :raises ValueError: if a vector contains something other than a
                 non-zero integer, if the vectors have different lengths, or
-                if the bounds are out of range or inverted, i.e. ``lower``
-                is larger than ``len(a)`` or than ``upper``, or ``upper`` is
-                negative.
+                if a bound is not an integer, or is out of range or
+                inverted, i.e. ``lower`` is larger than ``len(a)`` or than
+                ``upper``, or ``upper`` is negative.
 
             :rtype: :class:`pysat.formula.CNF`
 
@@ -579,9 +586,9 @@ class VecEnc(object):
 
             :raises ValueError: if a vector contains something other than a
                 non-zero integer, if the vectors have different lengths, or
-                if the bounds are out of range or inverted, i.e. ``lower``
-                is larger than ``len(a)`` or than ``upper``, or ``upper`` is
-                negative.
+                if a bound is not an integer, or is out of range or
+                inverted, i.e. ``lower`` is larger than ``len(a)`` or than
+                ``upper``, or ``upper`` is negative.
 
             :rtype: :class:`pysat.formula.CNF`
 
