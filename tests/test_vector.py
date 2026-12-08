@@ -340,37 +340,10 @@ def test_lex_rows_example():
 @pytest.mark.parametrize('strict', [False, True])
 @pytest.mark.parametrize('n, m', SHAPES)
 def test_lex_rows(strict, n, m):
-    # Take a matrix of variables and try every assignment of them.
-    # If the rows are lexicographically sorted, the encoding must hold.
-    # If they are not, it must fail. Python's own comparison decides
-    # which one is expected. So the encoding is correct for these shapes.
     A = matrix(n, m)
-    variables = list(range(1, n * m + 1))
-    compare = operator.lt if strict else operator.le
-
     cnf = MatEnc.lex_rows(A, strict=strict)
 
-    with Solver(name='g3', bootstrap_with=cnf.clauses) as solver:
-        for assignment in assignments(variables):
-            # the assignment as literals, for the solver
-            assumptions = []
-            for var, is_true in assignment.items():
-                assumptions.append(var if is_true else -var)
-
-            # the values of each row; Python compares lists
-            # lexicographically, with False < True
-            row_values = []
-            for row in A:
-                row_values.append([literal_value(lit, assignment)
-                                   for lit in row])
-
-            # the rows are in order if each one compares well with the next
-            expected = True
-            for row, next_row in zip(row_values, row_values[1:]):
-                if not compare(row, next_row):
-                    expected = False
-
-            assert solver.solve(assumptions=assumptions) == expected
+    check_sorted(cnf, A, strict)
 
 
 def test_lex_rows_numbering():
@@ -392,3 +365,55 @@ def test_lex_rows_numbering():
 
     with pytest.raises(AssertionError):
         MatEnc.lex_rows(A, top_id=5, vpool=IDPool())
+
+
+def check_sorted(cnf, vectors, strict):
+    """
+        Try every assignment of the variables in ``vectors``. If the
+        vectors are lexicographically sorted, the encoding must hold. If
+        they are not, it must fail. Python's own comparison decides which
+        one is expected.
+    """
+
+    variables = sorted(set(abs(lit) for vec in vectors for lit in vec))
+    compare = operator.lt if strict else operator.le
+
+    with Solver(name='g3', bootstrap_with=cnf.clauses) as solver:
+        for assignment in assignments(variables):
+            # the assignment as literals, for the solver
+            assumptions = []
+            for var, is_true in assignment.items():
+                assumptions.append(var if is_true else -var)
+
+            # the values of each vector; Python compares lists
+            # lexicographically, with False < True
+            values = []
+            for vec in vectors:
+                values.append([literal_value(lit, assignment) for lit in vec])
+
+            # sorted if each vector compares well with the next one
+            expected = True
+            for vec, next_vec in zip(values, values[1:]):
+                if not compare(vec, next_vec):
+                    expected = False
+
+            assert solver.solve(assumptions=assumptions) == expected
+
+
+def test_lex_columns_example():
+    # the example from the docstring of lex_columns
+    cnf = MatEnc.lex_columns([[1, 2], [3, 4]])
+    assert cnf.clauses == [[-1, 2], [-1, 5], [2, 5], [-5, -3, 4]]
+
+
+@pytest.mark.parametrize('strict', [False, True])
+@pytest.mark.parametrize('n, m', SHAPES)
+def test_lex_columns(strict, n, m):
+    A = matrix(n, m)
+    cnf = MatEnc.lex_columns(A, strict=strict)
+
+    columns = []
+    for j in range(m):
+        columns.append([row[j] for row in A])
+
+    check_sorted(cnf, columns, strict)
