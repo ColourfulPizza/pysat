@@ -421,6 +421,129 @@ def test_disjoint_different_lengths():
     with pytest.raises(ValueError):
         VecEnc.disjoint([1, 2], [3])
 
+def intersection_count(left, right):
+    """
+        The number of positions where vectors ``left`` and ``right`` are
+        both true.
+    """
+
+    count = 0
+    for x, y in zip(left, right):
+        if x and y:
+            count += 1
+
+    return count
+
+
+def within(count, lower, upper):
+    """
+        Whether ``count`` is between ``lower`` and ``upper``, where a bound
+        of ``None`` is not checked.
+    """
+
+    if lower is not None and count < lower:
+        return False
+
+    if upper is not None and count > upper:
+        return False
+
+    return True
+
+
+# bounds that are out of range or inverted, for vectors of length 2
+BAD_BOUNDS = [pytest.param(3, None, id='lower_too_large'),
+              pytest.param(None, -1, id='negative_upper'),
+              pytest.param(2, 1, id='inverted')]
+
+
+def test_intersection_size_example():
+    # the example from the docstring of intersection_size
+    cnf = VecEnc.intersection_size([1, 2], [3, 4], lower=1)
+
+    with Solver(bootstrap_with=cnf) as solver:
+        assert not solver.solve(assumptions=[1, -2, -3, 4])
+        assert solver.solve(assumptions=[1, 2, 3, -4])
+
+
+@pytest.mark.parametrize('n', range(5))
+def test_intersection_size(n):
+    # every valid combination of bounds, including ones that always hold,
+    # like a lower bound of -1 or an upper bound of n + 1
+    a, b = vectors(n, n)
+
+    for lower in [None] + list(range(-1, n + 1)):
+        for upper in [None] + list(range(0, n + 2)):
+            if lower is None and upper is None:
+                continue
+            if lower is not None and upper is not None and lower > upper:
+                continue
+
+            def compare(left, right):
+                return within(intersection_count(left, right), lower, upper)
+
+            check(VecEnc.intersection_size, compare, a, b,
+                  lower=lower, upper=upper)
+
+
+def test_intersection_size_shared_variables():
+    def compare(left, right):
+        return within(intersection_count(left, right), 1, 1)
+
+    check(VecEnc.intersection_size, compare, [1, -2, 3], [-1, 2, 1],
+          lower=1, upper=1)
+    check(VecEnc.intersection_size, compare, [1, -2], [1, -2],
+          lower=1, upper=1)
+
+
+def test_intersection_size_always_holds():
+    # a bound that always holds adds no clauses
+    a, b = vectors(3, 3)
+
+    assert VecEnc.intersection_size(a, b, lower=0).clauses == []
+    assert VecEnc.intersection_size(a, b, upper=3).clauses == []
+    assert VecEnc.intersection_size(a, b, lower=-1, upper=5).clauses == []
+
+
+def test_intersection_size_numbering():
+    a, b = vectors(3, 3)
+
+    # one helper variable per position comes right after top_id, and the
+    # cardinality encoding numbers its own helpers after them
+    cnf = VecEnc.intersection_size(a, b, upper=1, top_id=20)
+    assert helper_vars(cnf, a, b)[:3] == [21, 22, 23]
+    assert cnf.nv == max(helper_vars(cnf, a, b))
+
+    # with a pool, occupied ranges are skipped and the pool moves on
+    pool = IDPool(occupied=[[7, 10]])
+    cnf = VecEnc.intersection_size(a, b, upper=1, vpool=pool)
+    assert helper_vars(cnf, a, b)[:3] == [11, 12, 13]
+    assert cnf.nv == pool.top == max(helper_vars(cnf, a, b))
+
+    with pytest.raises(AssertionError):
+        VecEnc.intersection_size(a, b, upper=1, top_id=5, vpool=IDPool())
+
+
+def test_intersection_size_no_bound():
+    with pytest.raises(AssertionError):
+        VecEnc.intersection_size([1, 2], [3, 4])
+
+
+@pytest.mark.parametrize('lower, upper', BAD_BOUNDS)
+def test_intersection_size_bad_bounds(lower, upper):
+    with pytest.raises(ValueError):
+        VecEnc.intersection_size([1, 2], [3, 4], lower=lower, upper=upper)
+
+
+@pytest.mark.parametrize('a, b', NOT_LITERALS)
+def test_intersection_size_not_literals(a, b):
+    with pytest.raises(ValueError):
+        VecEnc.intersection_size(a, b, upper=1)
+
+
+def test_intersection_size_different_lengths():
+    with pytest.raises(ValueError):
+        VecEnc.intersection_size([1, 2], [3], upper=1)
+
 #
 #==============================================================================
 # MatEnc
